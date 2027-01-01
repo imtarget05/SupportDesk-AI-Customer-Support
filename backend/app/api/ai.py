@@ -39,11 +39,20 @@ def analyze(
     except ai_service.AIProviderError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
-    # Persist only after validation succeeded.
-    ticket.category = result.category.value
-    ticket.priority = result.priority.value
-    ticket.ai_summary = result.summary
-    ticket.ai_confidence = result.confidence
+    # Persist only after validation succeeded; abstentions preserve agent triage.
+    abstained = result.abstained or result.category.value == "unknown"
+    if abstained:
+        if ticket.category == "unknown":
+            ticket.category = result.category.value
+        if result.priority.value in ("high", "urgent"):
+            ticket.priority = result.priority.value
+        ticket.ai_summary = f"Human review required: {result.summary}"
+        ticket.ai_confidence = 0.0
+    else:
+        ticket.category = result.category.value
+        ticket.priority = result.priority.value
+        ticket.ai_summary = result.summary
+        ticket.ai_confidence = result.confidence
     db.add(
         AIPrediction(
             ticket_id=ticket.id,

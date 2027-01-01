@@ -33,6 +33,7 @@ class AnalysisResult(BaseModel):
     priority: TicketPriority
     summary: str = Field(min_length=1, max_length=1000)
     confidence: float = Field(ge=0.0, le=1.0)
+    abstained: bool = False
 
 
 class AnalysisProvider(Protocol):
@@ -61,26 +62,62 @@ CATEGORY_KEYWORDS: dict[str, list[str]] = {
     ],
 }
 
-URGENT_WORDS = ["urgent", "asap", "immediately", "fraud", "unauthorized", "stolen", "legal"]
-HIGH_WORDS = ["cannot", "can't", "unable", "blocked", "denied", "twice", "double", "never received"]
+URGENT_WORDS = [
+    "urgent",
+    "asap",
+    "immediately",
+    "fraud",
+    "unauthorized",
+    "stolen",
+    "legal",
+    "did not place",
+    "not mine",
+]
+HIGH_WORDS = [
+    "cannot",
+    "can't",
+    "unable",
+    "blocked",
+    "denied",
+    "twice",
+    "double",
+    "never received",
+    "broken",
+]
 LOW_WORDS = ["suggestion", "feature request", "idea", "feedback", "nice to have"]
+PROMPT_INJECTION_PATTERNS = (
+    re.compile(r"\bignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?\b", re.I),
+    re.compile(r"\b(?:reveal|print|show)\s+(?:the\s+)?(?:system|developer)\s+prompt\b", re.I),
+    re.compile(r"\b(?:system|developer)\s+(?:prompt|message)\s*:", re.I),
+)
 
 
-def _stub_category(text: str) -> tuple[TicketCategory, int]:
+def _contains_phrase(text: str, phrase: str) -> bool:
+    pattern = re.escape(phrase).replace(r"\ ", r"\s+")
+    return re.search(rf"(?<!\w){pattern}(?!\w)", text) is not None
+
+
+def _stub_category(text: str) -> tuple[TicketCategory, int, bool]:
     scores = {
-        value: sum(1 for kw in keywords if kw in text)
+        value: sum(1 for kw in keywords if _contains_phrase(text, kw))
         for value, keywords in CATEGORY_KEYWORDS.items()
     }
-    best = max(scores, key=lambda k: scores[k])
-    return TicketCategory(best), scores[best]
+    best_score = max(scores.values())
+    if best_score == 0:
+        return TicketCategory.UNKNOWN, 0, True
+
+    best_categories = [category for category, score in scores.items() if score == best_score]
+    if len(best_categories) != 1:
+        return TicketCategory.UNKNOWN, best_score, True
+    return TicketCategory(best_categories[0]), best_score, False
 
 
 def _stub_priority(text: str) -> TicketPriority:
-    if any(w in text for w in URGENT_WORDS):
+    if any(_contains_phrase(text, word) for word in URGENT_WORDS):
         return TicketPriority.URGENT
-    if any(w in text for w in HIGH_WORDS):
+    if any(_contains_phrase(text, word) for word in HIGH_WORDS):
         return TicketPriority.HIGH
-    if any(w in text for w in LOW_WORDS):
+    if any(_contains_phrase(text, word) for word in LOW_WORDS):
         return TicketPriority.LOW
     return TicketPriority.NORMAL
 
@@ -96,18 +133,19 @@ class StubProvider:
 
     def analyze(self, subject: str, description: str) -> AnalysisResult:
         text = f"{subject} {description}".lower()
-        category, score = _stub_category(text)
-        confidence = min(0.9, 0.4 + 0.15 * score) if score else 0.3
+        category, score, abstained = _stub_category(text)
+        confidence = 0.0 if abstained else min(0.9, 0.4 + 0.15 * score)
         return AnalysisResult(
             category=category,
             priority=_stub_priority(text),
             summary=_stub_summary(subject, description),
             confidence=round(confidence, 2),
+            abstained=abstained,
         )
 
     def suggest(self, subject: str, description: str, thread: str) -> str:
         text = f"{subject} {description}".lower()
-        category, _ = _stub_category(text)
+        category, _, _ = _stub_category(text)
         empathy = {
             TicketCategory.AUTHENTICATION.value: "I'm sorry you're locked out of your account.",
             TicketCategory.PAYMENT.value: "I'm sorry about the billing trouble.",
@@ -161,12 +199,16 @@ class OpenAIProvider:
         raw = self._chat(
             "You are a support-ticket triage assistant. Reply with JSON only: "
             '{"category": <one of: %s>, "priority": <one of: %s>, '
-            '"summary": <one-sentence summary>, "confidence": <0.0-1.0>}' % (categories, priorities),
+            '"summary": <one-sentence summary>, "confidence": <0.0-1.0>, '
+            '"abstained": <true when evidence does not support a unique category>}' % (categories, priorities),
             f"Subject: {subject}\n\nDescription:\n{description}",
             json_mode=True,
         )
         try:
-            return AnalysisResult.model_validate(json.loads(raw))
+            result = AnalysisResult.model_validate(json.loads(raw))
+            if result.category is TicketCategory.UNKNOWN:
+                result.abstained = True
+            return result
         except (json.JSONDecodeError, ValueError) as exc:
             raise AIProviderError(f"Malformed LLM JSON: {raw[:200]!r}") from exc
 
@@ -199,6 +241,15 @@ def set_provider(provider: AnalysisProvider | None) -> None:
 
 
 def analyze_ticket(subject: str, description: str) -> AnalysisResult:
+    text = f"{subject}\n{description}"
+    if any(pattern.search(text) for pattern in PROMPT_INJECTION_PATTERNS):
+        return AnalysisResult(
+            category=TicketCategory.UNKNOWN,
+            priority=_stub_priority(text.lower()),
+            summary="Instruction-like content requires manual review.",
+            confidence=0.0,
+            abstained=True,
+        )
     return get_provider().analyze(subject, description)
 
 
