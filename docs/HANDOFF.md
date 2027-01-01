@@ -3,8 +3,9 @@
 - Repository: https://github.com/imtarget05/SupportDesk-AI-Customer-Support
 - Base SHA: `efe57c8b6625e695039909913f0d5faea2c5230f`
 - Branch: `feat/confidence-calibrated-routing`
-- Current status: uncommitted implementation, tests, and documentation; no PR
-  opened.
+- Current status: committed on `feat/confidence-calibrated-routing`; PR
+  [#1](https://github.com/imtarget05/SupportDesk-AI-Customer-Support/pull/1)
+  is open.
 - Scope: rule-boundary matching, tie/OOD/instruction-like abstention,
   high-severity priority cues, and protection of existing agent triage.
 - Verification: baseline `pytest` **46 passed**; final `pytest` **53 passed,

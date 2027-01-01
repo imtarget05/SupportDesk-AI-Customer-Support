@@ -6,7 +6,8 @@
 - Base branch: `main`
 - Base SHA: `efe57c8b6625e695039909913f0d5faea2c5230f`
 - Feature branch: `feat/confidence-calibrated-routing`
-- No commit or PR has been created for this worktree checkpoint.
+- PR: [#1](https://github.com/imtarget05/SupportDesk-AI-Customer-Support/pull/1)
+  (open; not merged)
 
 ## Commands and observed results
 
