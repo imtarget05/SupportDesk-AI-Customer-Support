@@ -81,3 +81,14 @@ def test_cosine_similarity_known_values():
 
     assert cosine_similarity([1.0, 0.0], [1.0, 0.0]) == 1.0
     assert cosine_similarity([1.0, 0.0], [0.0, 1.0]) == 0.0
+
+
+def test_cosine_similarity_rejects_mismatched_dimensions():
+    from app.services.retrieval_service import cosine_similarity
+
+    try:
+        cosine_similarity([1.0, 0.0], [1.0])
+    except ValueError as exc:
+        assert "same dimension" in str(exc)
+    else:
+        raise AssertionError("mismatched embedding dimensions must be rejected")
